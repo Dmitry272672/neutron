@@ -28,10 +28,20 @@ Camera:GetPropertyChangedSignal("ViewportSize"):Connect(function() SCALE = getSc
 local Config = {
     Aura = {
         Enabled = false,
-        FOV = 50,
+        Smoothness = 5,
+        TargetName = "",
+        TargetPart = "Torso"
+    },
+    TargetLock = {
+        Enabled = false,
+        DelayMs = 10,
+        TargetPart = "Torso"
+    },
+    Trigger = {
+        Enabled = false,
         TargetPart = "Torso",
-        VisibleCheck = false,
-        Delay = 0.1
+        Delay = 0.1,
+        VisibleCheck = false
     },
     ESP = {
         Enabled = false, Box = false, VisibleCheck = false, MaxDistance = 1000
@@ -41,12 +51,12 @@ local Config = {
 local ESPObjects = {}
 local Open = true
 local CompletelyClosed = false
-
--- Для Trigger Bot
 local lastClickTime = 0
 local isSwiping = false
 local touchStart = nil
+local playerList = {"None"}
 
+-- Слушатели свайпа для TriggerBot
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
     if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -178,11 +188,11 @@ local function updateESP()
     end
 end
 
--- Trigger Bot Logic
+-- Trigger Bot Logic (через TakeDamage)
 local function doTriggerBot()
-    if not Config.Aura.Enabled then return end
+    if not Config.Trigger.Enabled then return end
     if isSwiping then return end
-    if os.clock() - lastClickTime < Config.Aura.Delay then return end
+    if os.clock() - lastClickTime < Config.Trigger.Delay then return end
     
     local center = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
     for _, p in pairs(Players:GetPlayers()) do
@@ -192,25 +202,104 @@ local function doTriggerBot()
         local hum = c:FindFirstChildOfClass("Humanoid")
         if not hum or hum.Health <= 0 then continue end
         
-        local part = resolveTargetPart(c, Config.Aura.TargetPart)
+        local part = resolveTargetPart(c, Config.Trigger.TargetPart)
         if not part then continue end
         
-        if Config.Aura.VisibleCheck and not isVisible(c) then continue end
+        if Config.Trigger.VisibleCheck and not isVisible(c) then continue end
         
         local sp, on = Camera:WorldToViewportPoint(part.Position)
         if not on then continue end
         
         local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-        if d <= Config.Aura.FOV then
-            local vim = game:GetService("VirtualInputManager")
-            vim:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 1)
-            task.wait(0.01)
-            vim:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 1)
+        if d <= 50 then 
+            if hum.Health > 0 then
+                hum:TakeDamage(5)
+            end
             lastClickTime = os.clock()
             break
         end
     end
 end
+
+-- Aura Aim Logic
+local function doAuraAim()
+    if not Config.Aura.Enabled then return end
+    if Config.Aura.TargetName == "" or Config.Aura.TargetName == "None" then return end
+    
+    local targetPlayer = Players:FindFirstChild(Config.Aura.TargetName)
+    if not targetPlayer then return end
+    
+    local char = targetPlayer.Character
+    if not char then return end
+    
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return end
+    
+    local targetPart = resolveTargetPart(char, Config.Aura.TargetPart)
+    if not targetPart then return end
+    
+    local currentCF = Camera.CFrame
+    local targetCF = CFrame.new(currentCF.Position, targetPart.Position)
+    
+    local la = math.clamp(1.0 - (Config.Aura.Smoothness * 0.1), 0.05, 1)
+    Camera.CFrame = currentCF:Lerp(targetCF, la)
+end
+
+-- Target Lock Logic (3 стада)
+local function doTargetLock()
+    if not Config.TargetLock.Enabled then return end
+    
+    local myPos = Camera.CFrame.Position
+    local closestPart = nil
+    local closestDist = 0.84 -- 3 стада = 0.84 метра
+    
+    for _, p in pairs(Players:GetPlayers()) do
+        if p == LocalPlayer then continue end
+        local c = p.Character
+        if not c then continue end
+        local hum = c:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then continue end
+        
+        local part = resolveTargetPart(c, Config.TargetLock.TargetPart)
+        if not part then continue end
+        
+        local dist = (myPos - part.Position).Magnitude
+        if dist <= 0.84 and dist < closestDist then
+            closestDist = dist
+            closestPart = part
+        end
+    end
+    
+    if closestPart then
+        local currentCF = Camera.CFrame
+        local targetCF = CFrame.new(currentCF.Position, closestPart.Position)
+        
+        -- Задержка (чем больше мс, тем меньше скорость наводки)
+        local delay = math.clamp(Config.TargetLock.DelayMs, 5, 400)
+        local lerpFactor = 1.0 / (delay / 10.0)
+        lerpFactor = math.clamp(lerpFactor, 0.05, 1.0)
+        
+        Camera.CFrame = currentCF:Lerp(targetCF, lerpFactor)
+    end
+end
+
+local function updatePlayerList()
+    local tempList = {"None"}
+    for _, p in pairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            table.insert(tempList, p.Name)
+        end
+    end
+    playerList = tempList
+end
+
+-- Поток обновления списка игроков каждые 2 минуты
+task.spawn(function()
+    while not CompletelyClosed do
+        updatePlayerList()
+        task.wait(120) -- 2 минуты
+    end
+end)
 
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "Neutron"
@@ -465,7 +554,7 @@ local function addToggle(parent, text, default, callback)
     end)
 end
 
-local function addSlider(parent, text, max, min, default, callback)
+local function addSlider(parent, text, max, min, default, step, callback)
     local holder = Instance.new("Frame")
     holder.Size = UDim2.new(1, 0, 0, 48); holder.BackgroundColor3 = CLR_ELEM; holder.BorderSizePixel = 0; holder.Parent = parent
     local hc = Instance.new("UICorner"); hc.CornerRadius = UDim.new(0,6); hc.Parent = holder
@@ -487,7 +576,7 @@ local function addSlider(parent, text, max, min, default, callback)
     local drag = false
     local function upd(input)
         local rel = math.clamp((input.Position.X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
-        local cur = math.floor(min + (max - min) * rel + 0.5)
+        local cur = math.floor((min + (max - min) * rel) / step + 0.5) * step
         valLbl.Text = tostring(cur); fill.Size = UDim2.new(rel, 0, 1, 0); if callback then callback(cur) end
     end
     bar.InputBegan:Connect(function(input)
@@ -510,33 +599,58 @@ local function addDropdown(parent, text, options, callback)
     btn.TextColor3 = CLR_TEXT; btn.TextSize = 12; btn.Font = Enum.Font.Gotham; btn.TextXAlignment = Enum.TextXAlignment.Left; btn.Parent = holder
     local pad = Instance.new("UIPadding"); pad.PaddingLeft = UDim.new(0, 10); pad.Parent = btn
     local open = false
-    btn.MouseButton1Click:Connect(function()
-        open = not open; holder.Size = open and UDim2.new(1, 0, 0, 34 + #options * 26) or UDim2.new(1, 0, 0, 34)
-    end)
-    for i, opt in ipairs(options) do
-        local ob = Instance.new("TextButton")
-        ob.Size = UDim2.new(1, -10, 0, 24); ob.Position = UDim2.new(0, 5, 0, 34 + (i - 1) * 26)
-        ob.BackgroundColor3 = CLR_TOP; ob.BorderSizePixel = 0; ob.Text = opt; ob.TextColor3 = CLR_TEXT_DARK; ob.TextSize = 11; ob.Font = Enum.Font.Gotham; ob.Parent = holder
-        local oc = Instance.new("UICorner"); oc.CornerRadius = UDim.new(0,6); oc.Parent = ob
-        ob.MouseButton1Click:Connect(function()
-            btn.Text = text .. ": " .. opt; open = false; holder.Size = UDim2.new(1, 0, 0, 34); if callback then callback(opt) end
-        end)
+    local list = Instance.new("ScrollingFrame")
+    list.Size = UDim2.new(1, -10, 0, 0); list.Position = UDim2.new(0, 5, 0, 34)
+    list.BackgroundTransparency = 1; list.BorderSizePixel = 0; list.ScrollBarThickness = 3
+    list.CanvasSize = UDim2.new(0, 0, 0, #options * 26); list.Visible = false; list.Parent = holder
+    
+    local function rebuild(newOptions)
+        list:ClearAllChildren()
+        for i, opt in ipairs(newOptions) do
+            local ob = Instance.new("TextButton")
+            ob.Size = UDim2.new(1, 0, 0, 24); ob.Position = UDim2.new(0, 0, 0, (i - 1) * 26)
+            ob.BackgroundColor3 = CLR_TOP; ob.BorderSizePixel = 0; ob.Text = opt; ob.TextColor3 = CLR_TEXT_DARK; ob.TextSize = 11; ob.Font = Enum.Font.Gotham; ob.Parent = list
+            local oc = Instance.new("UICorner"); oc.CornerRadius = UDim.new(0,6); oc.Parent = ob
+            ob.MouseButton1Click:Connect(function()
+                btn.Text = text .. ": " .. opt; open = false; holder.Size = UDim2.new(1, 0, 0, 34); list.Visible = false
+                if callback then callback(opt) end
+            end)
+        end
     end
+    
+    rebuild(options)
+    
+    btn.MouseButton1Click:Connect(function()
+        open = not open
+        holder.Size = open and UDim2.new(1, 0, 0, 34 + math.min(#options * 26, 150)) or UDim2.new(1, 0, 0, 34)
+        list.Size = UDim2.new(1, -10, 0, math.min(#options * 26, 150))
+        list.Visible = open
+    end)
+    
+    return {Holder = holder, Button = btn, List = list, Rebuild = rebuild}
 end
 
--- AURA (Trigger Bot)
-addToggle(Aura.Page, "Trigger Bot", false, function(s) Config.Aura.Enabled = s end)
-addToggle(Aura.Page, "Visible Check", false, function(s) Config.Aura.VisibleCheck = s end)
-addSlider(Aura.Page, "Trigger FOV", 200, 10, 50, function(v) Config.Aura.FOV = v end)
-addSlider(Aura.Page, "Trigger Delay (ms)", 500, 10, 100, function(v) Config.Aura.Delay = v / 1000 end)
-addDropdown(Aura.Page, "Target", {"Torso", "Head"}, function(v) Config.Aura.TargetPart = v end)
+-- AURA (Aim + Lock)
+addToggle(Aura.Page, "Aura Aim", false, function(s) Config.Aura.Enabled = s end)
+addSlider(Aura.Page, "Aim Smoothness", 10, 1, 5, 1, function(v) Config.Aura.Smoothness = v end)
+local auraDropdown = addDropdown(Aura.Page, "Aim Target Player", playerList, function(v) Config.Aura.TargetName = v end)
+addDropdown(Aura.Page, "Aim Target Part", {"Torso", "Head"}, function(v) Config.Aura.TargetPart = v end)
+
+addToggle(Aura.Page, "Target Lock (3 studs)", false, function(s) Config.TargetLock.Enabled = s end)
+addSlider(Aura.Page, "Lock Delay (ms)", 400, 5, 10, 2, function(v) Config.TargetLock.DelayMs = v end)
+addDropdown(Aura.Page, "Lock Target Part", {"Torso", "Head"}, function(v) Config.TargetLock.TargetPart = v end)
+
+addToggle(Aura.Page, "Trigger Bot", false, function(s) Config.Trigger.Enabled = s end)
+addToggle(Aura.Page, "Trigger Visible Check", false, function(s) Config.Trigger.VisibleCheck = s end)
+addSlider(Aura.Page, "Trigger Delay (ms)", 500, 10, 100, 10, function(v) Config.Trigger.Delay = v / 1000 end)
+addDropdown(Aura.Page, "Trigger Target Part", {"Torso", "Head"}, function(v) Config.Trigger.TargetPart = v end)
 
 -- ESP
 addToggle(Visual.Page, "ESP Enabled", false, function(s) Config.ESP.Enabled = s end)
 addToggle(Visual.Page, "ESP Box", false, function(s) Config.ESP.Box = s end)
 addToggle(Visual.Page, "ESP Visible Check", false, function(s) Config.ESP.VisibleCheck = s end)
 
--- INFO (без ссылки)
+-- INFO
 local InfoHolder = Instance.new("Frame")
 InfoHolder.Size = UDim2.new(1, 0, 0, 96); InfoHolder.BackgroundColor3 = CLR_ELEM; InfoHolder.BorderSizePixel = 0; InfoHolder.Parent = Info.Page
 local ihc = Instance.new("UICorner"); ihc.CornerRadius = UDim.new(0,6); ihc.Parent = InfoHolder
@@ -620,6 +734,8 @@ local function fullyClose()
         if ToggleBtn then ToggleBtn.Visible = false end
         Config.ESP.Enabled = false
         Config.Aura.Enabled = false
+        Config.TargetLock.Enabled = false
+        Config.Trigger.Enabled = false
         for _, obj in pairs(ESPObjects) do if obj.Box then obj.Box.Visible = false end end
     end)
 end
@@ -648,6 +764,14 @@ RunService.RenderStepped:Connect(function()
     if CompletelyClosed then return end
     updateESP()
     doTriggerBot()
+    doAuraAim()
+    doTargetLock()
+    if auraDropdown and auraDropdown.Rebuild and #playerList > 0 then
+        -- Пересборка списка игроков в фоне (чтобы обновлялись ники)
+        if auraDropdown.List:FindFirstChild("TextButton") == nil then
+            auraDropdown.Rebuild(playerList)
+        end
+    end
 end)
 
 print("NEUTRON loaded!")
