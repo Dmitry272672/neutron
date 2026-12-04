@@ -25,197 +25,193 @@ end
 SCALE = getScale()
 Camera:GetPropertyChangedSignal("ViewportSize"):Connect(function() SCALE = getScale() end)
 
+local Config = {
+    Aura = {
+        Enabled = false,
+        FOV = 50,
+        TargetPart = "Torso",
+        VisibleCheck = false,
+        Delay = 0.1
+    },
+    ESP = {
+        Enabled = false, Box = false, VisibleCheck = false, MaxDistance = 1000
+    }
+}
+
+local ESPObjects = {}
 local Open = true
 local CompletelyClosed = false
 
--- === НАСТРОЙКИ ЧИТА ===
-local HeartPerKillEnabled = false
-local HeartsPerKill = 1
-local MaxHealthCap = 99999
+-- Для Trigger Bot
+local lastClickTime = 0
+local isSwiping = false
+local touchStart = nil
 
--- ESP
-local ESP = {
-    Enabled = false,
-    Box = false,
-    VisibleCheck = false
-}
-local ESPObjects = {}
-
--- Функция добавления сердца
-local function AddHeart()
-    if not HeartPerKillEnabled then return end
-    local char = LocalPlayer.Character
-    if char and char:FindFirstChildOfClass("Humanoid") then
-        local humanoid = char:FindFirstChildOfClass("Humanoid")
-        if humanoid.Health > 0 and humanoid.MaxHealth < MaxHealthCap then
-            humanoid.MaxHealth = humanoid.MaxHealth + HeartsPerKill
-            humanoid.Health = humanoid.Health + HeartsPerKill
-        end
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        touchStart = input.Position
     end
+end)
+
+UserInputService.InputChanged:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if touchStart and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+        local dist = (input.Position - touchStart).Magnitude
+        if dist > 10 then isSwiping = true end
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        isSwiping = false
+        touchStart = nil
+    end
+end)
+
+local function resolveTargetPart(char, targetName)
+    if not char then return nil end
+    if targetName == "Head" then return char:FindFirstChild("Head") end
+    if targetName == "Torso" then
+        return char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+            or char:FindFirstChild("LowerTorso") or char:FindFirstChild("HumanoidRootPart")
+    end
+    return char:FindFirstChild(targetName)
 end
 
--- Отслеживание убийств
-local function SetupCharacter(char)
-    local rootPart = char:WaitForChild("HumanoidRootPart")
-    
-    local function checkKill(victimChar)
-        local victimHum = victimChar:FindFirstChildOfClass("Humanoid")
-        local victimRoot = victimChar:FindFirstChild("HumanoidRootPart")
-        
-        if victimHum and victimRoot then
-            victimHum.Died:Connect(function()
-                if rootPart and (rootPart.Position - victimRoot.Position).Magnitude < 50 then
-                    task.wait(0.1)
-                    AddHeart()
-                end
-            end)
-        end
+local function isVisible(tc)
+    if not tc or not LocalPlayer.Character then return false end
+    local mc = LocalPlayer.Character
+    local mh = mc:FindFirstChild("Head") or mc:FindFirstChild("HumanoidRootPart")
+    if not mh then return false end
+    local origin = mh.Position
+    local pts = {}
+    for _, n in ipairs({"Head","UpperTorso","Torso","LowerTorso","HumanoidRootPart"}) do
+        local p = tc:FindFirstChild(n)
+        if p then table.insert(pts, p.Position) end
     end
-
-    for _, otherPlr in pairs(Players:GetPlayers()) do
-        if otherPlr ~= LocalPlayer then
-            otherPlr.CharacterAdded:Connect(checkKill)
-            if otherPlr.Character then checkKill(otherPlr.Character) end
-        end
-    end
-    
-    Players.PlayerAdded:Connect(function(plr)
-        plr.CharacterAdded:Connect(checkKill)
-    end)
-    
-    for _, v in pairs(Workspace:GetChildren()) do
-        if v:FindFirstChild("Humanoid") and v:FindFirstChild("HumanoidRootPart") and v ~= char then
-            local botHum = v:FindFirstChild("Humanoid")
-            local botRoot = v:FindFirstChild("HumanoidRootPart")
-            botHum.Died:Connect(function()
-                if rootPart and (rootPart.Position - botRoot.Position).Magnitude < 50 then
-                    AddHeart()
-                end
-            end)
-        end
-    end
-end
-
-if LocalPlayer.Character then SetupCharacter(LocalPlayer.Character) end
-LocalPlayer.CharacterAdded:Connect(SetupCharacter)
-
-
--- === ФУНКЦИИ ESP ===
-local function createESP(player)
-    if player == LocalPlayer then return end
-    if ESPObjects[player] then return end
-    local box = Drawing.new("Square")
-    box.Thickness = 1
-    box.Filled = false
-    box.Visible = false
-    ESPObjects[player] = {Box = box}
-end
-
-local function removeESP(player)
-    local o = ESPObjects[player]
-    if o and o.Box then
-        pcall(function() o.Box:Remove() end)
-    end
-    ESPObjects[player] = nil
-end
-
-local function isVisible(targetChar)
-    if not targetChar or not LocalPlayer.Character then return false end
-    local myHead = LocalPlayer.Character:FindFirstChild("Head")
-    if not myHead then return false end
-    
-    local parts = {"Head", "UpperTorso", "Torso", "LowerTorso", "HumanoidRootPart"}
-    local ignore = {LocalPlayer.Character, targetChar, Camera}
-    local params = RaycastParams.new()
-    params.FilterDescendantsInstances = ignore
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    
-    for _, name in ipairs(parts) do
-        local p = targetChar:FindFirstChild(name)
-        if p then
-            local res = Workspace:Raycast(myHead.Position, p.Position - myHead.Position, params)
-            if not res then return true end
-        end
+    if #pts == 0 then return false end
+    local il = {LocalPlayer.Character, Camera, tc}
+    local rp = RaycastParams.new()
+    rp.FilterDescendantsInstances = il
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    rp.IgnoreWater = true
+    for _, tp in ipairs(pts) do
+        if Workspace:Raycast(origin, tp - origin, rp) == nil then return true end
     end
     return false
 end
 
+local function createESP(player)
+    if player == LocalPlayer then return end
+    if ESPObjects[player] then return end
+    local d = {}
+    d.Box = Drawing.new("Square")
+    d.Box.Thickness = math.max(1, 1.5*SCALE)
+    d.Box.Color = Color3.fromRGB(255,255,255)
+    d.Box.Filled = false
+    d.Box.Transparency = 1
+    d.Box.Visible = false
+    ESPObjects[player] = d
+end
+
+local function removeESP(player)
+    local o = ESPObjects[player]
+    if not o then return end
+    for k, v in pairs(o) do pcall(function() v:Remove() end) end
+    ESPObjects[player] = nil
+end
+
 local function getBodyFrame(char)
-    local head = char:FindFirstChild("Head")
-    local root = char:FindFirstChild("HumanoidRootPart")
-    if not head or not root then return nil end
-    
-    local hp, hon = Camera:WorldToViewportPoint(head.Position)
+    local h = char:FindFirstChild("Head")
+    local r = char:FindFirstChild("HumanoidRootPart")
+    if not h or not r then return nil end
+    local hp, hon = Camera:WorldToViewportPoint(h.Position)
     if not hon then return nil end
-    
     local lowY = nil
-    for _, n in ipairs({"LeftFoot", "RightFoot", "LeftLowerLeg", "RightLowerLeg", "HumanoidRootPart"}) do
+    for _, n in ipairs({"LeftFoot","RightFoot","LeftLowerLeg","RightLowerLeg","LeftLeg","RightLeg","LowerTorso","Torso","HumanoidRootPart"}) do
         local p = char:FindFirstChild(n)
         if p then
             local sp, on = Camera:WorldToViewportPoint(p.Position)
-            if on and (not lowY or sp.Y > lowY) then lowY = sp.Y end
+            if on and (lowY == nil or sp.Y > lowY) then lowY = sp.Y end
         end
     end
-    
     if not lowY then
-        local sp, on = Camera:WorldToViewportPoint(root.Position)
+        local sp, on = Camera:WorldToViewportPoint(r.Position)
         if on then lowY = sp.Y else return nil end
     end
-    
-    local height = math.abs(lowY - hp.Y)
-    if height < 4 then height = 6 end
-    local width = height * 0.55
-    return {top = Vector2.new(hp.X - width/2, hp.Y), bottom = Vector2.new(hp.X + width/2, hp.Y + height)}
+    local hgt = math.abs(lowY - hp.Y)
+    if hgt < 4 then hgt = 6*SCALE end
+    local w = hgt * 0.55
+    local cx = hp.X
+    return {top = Vector2.new(cx - w/2, hp.Y), bottom = Vector2.new(cx + w/2, hp.Y + hgt)}
 end
 
 local function updateESP()
     for p, o in pairs(ESPObjects) do
-        if not ESP.Enabled or not ESP.Box then
-            o.Box.Visible = false
-            continue
+        if not Config.ESP.Enabled or not o.Box then 
+            if o.Box then o.Box.Visible = false end
+            continue 
         end
         local c = p.Character
-        if not c then o.Box.Visible = false; continue end
+        if not c then if o.Box then o.Box.Visible = false end; continue end
+        local r = c:FindFirstChild("HumanoidRootPart")
         local hum = c:FindFirstChildOfClass("Humanoid")
-        if not hum or hum.Health <= 0 then o.Box.Visible = false; continue end
+        if not r or not hum or hum.Health <= 0 then if o.Box then o.Box.Visible = false end; continue end
+        local dist = (Camera.CFrame.Position - r.Position).Magnitude
+        if dist > Config.ESP.MaxDistance then if o.Box then o.Box.Visible = false end; continue end
         
         local f = getBodyFrame(c)
         if f then
-            o.Box.Size = Vector2.new(f.bottom.X - f.top.X, f.bottom.Y - f.top.Y)
-            o.Box.Position = f.top
-            
-            if ESP.VisibleCheck then
-                if isVisible(c) then
-                    o.Box.Color = Color3.fromRGB(0, 255, 0)
-                else
-                    o.Box.Color = Color3.fromRGB(255, 0, 0)
-                end
+            if Config.ESP.VisibleCheck then
+                o.Box.Color = isVisible(c) and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(255, 0, 0)
             else
                 o.Box.Color = Color3.fromRGB(255, 255, 255)
             end
-            o.Box.Visible = true
-        else
-            o.Box.Visible = false
+            if Config.ESP.Box then
+                o.Box.Size = Vector2.new(f.bottom.X - f.top.X, f.bottom.Y - f.top.Y)
+                o.Box.Position = f.top
+                o.Box.Visible = true
+            else o.Box.Visible = false end
+        else o.Box.Visible = false end
+    end
+end
+
+-- Trigger Bot Logic
+local function doTriggerBot()
+    if not Config.Aura.Enabled then return end
+    if isSwiping then return end
+    if os.clock() - lastClickTime < Config.Aura.Delay then return end
+    
+    local center = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+    for _, p in pairs(Players:GetPlayers()) do
+        if p == LocalPlayer then continue end
+        local c = p.Character
+        if not c then continue end
+        local hum = c:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then continue end
+        
+        local part = resolveTargetPart(c, Config.Aura.TargetPart)
+        if not part then continue end
+        
+        if Config.Aura.VisibleCheck and not isVisible(c) then continue end
+        
+        local sp, on = Camera:WorldToViewportPoint(part.Position)
+        if not on then continue end
+        
+        local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+        if d <= Config.Aura.FOV then
+            local vim = game:GetService("VirtualInputManager")
+            vim:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 1)
+            task.wait(0.01)
+            vim:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 1)
+            lastClickTime = os.clock()
+            break
         end
     end
 end
 
-for _, plr in pairs(Players:GetPlayers()) do createESP(plr) end
-Players.PlayerAdded:Connect(createESP)
-Players.PlayerRemoving:Connect(removeESP)
-
-
--- Цвета
-local CLR_BG = Color3.fromRGB(15, 15, 15)
-local CLR_TOP = Color3.fromRGB(25, 25, 25)
-local CLR_TAB_BG = Color3.fromRGB(20, 20, 20)
-local CLR_ELEM = Color3.fromRGB(30, 30, 30)
-local CLR_TOGGLE_ON = Color3.fromRGB(200, 200, 200)
-local CLR_TEXT = Color3.fromRGB(230, 230, 230)
-local CLR_TEXT_DARK = Color3.fromRGB(150, 150, 150)
-local CLR_ACCENT = Color3.fromRGB(255, 255, 255)
-
--- Главный ScreenGui
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "Neutron"
 ScreenGui.ResetOnSpawn = false
@@ -223,7 +219,16 @@ ScreenGui.IgnoreGuiInset = true
 ScreenGui.DisplayOrder = 999
 ScreenGui.Parent = (gethui and gethui()) or LocalPlayer:WaitForChild("PlayerGui")
 
--- Кнопка-иконка
+local CLR_BG = Color3.fromRGB(15, 15, 15)
+local CLR_TOP = Color3.fromRGB(25, 25, 25)
+local CLR_TAB_BG = Color3.fromRGB(20, 20, 20)
+local CLR_ELEM = Color3.fromRGB(30, 30, 30)
+local CLR_TOGGLE_OFF = Color3.fromRGB(50, 50, 50)
+local CLR_TOGGLE_ON = Color3.fromRGB(200, 200, 200)
+local CLR_TEXT = Color3.fromRGB(230, 230, 230)
+local CLR_TEXT_DARK = Color3.fromRGB(150, 150, 150)
+local CLR_ACCENT = Color3.fromRGB(255, 255, 255)
+
 local ToggleBtn = Instance.new("ImageButton")
 ToggleBtn.Size = UDim2.new(0, 46, 0, 46)
 ToggleBtn.Position = UDim2.new(0, 12, 0.4, 0)
@@ -244,7 +249,6 @@ tbStroke.Thickness = 1.5
 tbStroke.Transparency = 0.5
 tbStroke.Parent = ToggleBtn
 
--- Главное окно
 local Main = Instance.new("Frame")
 Main.Size = UDim2.new(0, 260, 0, 360)
 Main.Position = UDim2.new(0.5, -130, 0.5, -180)
@@ -263,7 +267,6 @@ mainStroke.Thickness = 1
 mainStroke.Transparency = 0.7
 mainStroke.Parent = Main
 
--- Верхняя панель
 local TopBar = Instance.new("Frame")
 TopBar.Size = UDim2.new(1, 0, 0, 42)
 TopBar.BackgroundColor3 = CLR_TOP
@@ -293,14 +296,13 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -160, 1, 0)
 Title.Position = UDim2.new(0, 42, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "NEUTRON HEART PER KILL"
+Title.Text = "NEUTRON"
 Title.TextColor3 = CLR_ACCENT
-Title.TextSize = 12
+Title.TextSize = 15
 Title.Font = Enum.Font.GothamBold
 Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.Parent = TopBar
 
--- Кнопки
 local CloseBtn = Instance.new("TextButton")
 CloseBtn.Size = UDim2.new(0, 30, 0, 30)
 CloseBtn.Position = UDim2.new(1, -36, 0.5, -15)
@@ -325,7 +327,6 @@ MinimizeBtn.Font = Enum.Font.GothamBold
 MinimizeBtn.AutoButtonColor = false
 MinimizeBtn.Parent = TopBar
 
--- Контент
 local TabsFrame = Instance.new("Frame")
 TabsFrame.Size = UDim2.new(0, 72, 1, -50)
 TabsFrame.Position = UDim2.new(0, 6, 0, 46)
@@ -354,304 +355,213 @@ Content.BackgroundTransparency = 1
 Content.ClipsDescendants = true
 Content.Parent = Main
 
--- Логика перетаскивания кнопки
-local btnDragging = false
-local btnDragStart = nil
-local btnStartPos = nil
-local btnMoved = false
+local btnDragging, btnDragStart, btnStartPos, btnMoved = false, nil, nil, false
 
 local function btnUpdateDrag(input)
     local delta = input.Position - btnDragStart
     if math.abs(delta.X) > 5 or math.abs(delta.Y) > 5 then btnMoved = true end
-    ToggleBtn.Position = UDim2.new(
-        btnStartPos.X.Scale, btnStartPos.X.Offset + delta.X,
-        btnStartPos.Y.Scale, btnStartPos.Y.Offset + delta.Y
-    )
+    ToggleBtn.Position = UDim2.new(btnStartPos.X.Scale, btnStartPos.X.Offset + delta.X, btnStartPos.Y.Scale, btnStartPos.Y.Offset + delta.Y)
 end
 
 ToggleBtn.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-    or input.UserInputType == Enum.UserInputType.Touch then
-        btnDragging = true; btnMoved = false
-        btnDragStart = input.Position; btnStartPos = ToggleBtn.Position
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        btnDragging = true; btnMoved = false; btnDragStart = input.Position; btnStartPos = ToggleBtn.Position
     end
 end)
 ToggleBtn.InputChanged:Connect(function(input)
-    if btnDragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-    or input.UserInputType == Enum.UserInputType.Touch) then btnUpdateDrag(input) end
+    if btnDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then btnUpdateDrag(input) end
 end)
 ToggleBtn.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-    or input.UserInputType == Enum.UserInputType.Touch then btnDragging = false end
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then btnDragging = false end
 end)
 UserInputService.InputChanged:Connect(function(input)
-    if btnDragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-    or input.UserInputType == Enum.UserInputType.Touch) then btnUpdateDrag(input) end
+    if btnDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then btnUpdateDrag(input) end
 end)
 UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-    or input.UserInputType == Enum.UserInputType.Touch then btnDragging = false end
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then btnDragging = false end
 end)
 
--- Логика перетаскивания меню
-local menuDragging = false
-local menuDragStart = nil
-local menuStartPos = nil
+local menuDragging, menuDragStart, menuStartPos = false, nil, nil
 
 TopBar.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-    or input.UserInputType == Enum.UserInputType.Touch then
-        menuDragging = true
-        menuDragStart = input.Position
-        menuStartPos = Main.Position
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        menuDragging = true; menuDragStart = input.Position; menuStartPos = Main.Position
     end
 end)
 UserInputService.InputChanged:Connect(function(input)
-    if menuDragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-    or input.UserInputType == Enum.UserInputType.Touch) then
+    if menuDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
         local delta = input.Position - menuDragStart
-        Main.Position = UDim2.new(
-            menuStartPos.X.Scale, menuStartPos.X.Offset + delta.X,
-            menuStartPos.Y.Scale, menuStartPos.Y.Offset + delta.Y
-        )
+        Main.Position = UDim2.new(menuStartPos.X.Scale, menuStartPos.X.Offset + delta.X, menuStartPos.Y.Scale, menuStartPos.Y.Offset + delta.Y)
     end
 end)
 UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-    or input.UserInputType == Enum.UserInputType.Touch then menuDragging = false end
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then menuDragging = false end
 end)
 
--- Создание вкладки
 local function makeTab(name)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -10, 0, 34)
-    btn.BackgroundColor3 = CLR_ELEM
-    btn.BorderSizePixel = 0
-    btn.Text = name
-    btn.TextColor3 = CLR_TEXT_DARK
-    btn.TextSize = 13
-    btn.Font = Enum.Font.GothamBold
-    btn.AutoButtonColor = false
-    btn.Parent = TabsFrame
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0,6)
-    c.Parent = btn
+    btn.Size = UDim2.new(1, -10, 0, 34); btn.BackgroundColor3 = CLR_ELEM; btn.BorderSizePixel = 0
+    btn.Text = name; btn.TextColor3 = CLR_TEXT_DARK; btn.TextSize = 13; btn.Font = Enum.Font.GothamBold
+    btn.AutoButtonColor = false; btn.Parent = TabsFrame
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0,6); c.Parent = btn
     local page = Instance.new("ScrollingFrame")
-    page.Size = UDim2.new(1, 0, 1, 0)
-    page.BackgroundTransparency = 1
-    page.BorderSizePixel = 0
-    page.ScrollBarThickness = 3
-    page.ScrollBarImageColor3 = CLR_ACCENT
-    page.CanvasSize = UDim2.new(0, 0, 0, 0)
-    page.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    page.Visible = false
-    page.Parent = Content
-    local l = Instance.new("UIListLayout")
-    l.Padding = UDim.new(0, 5)
-    l.SortOrder = Enum.SortOrder.LayoutOrder
-    l.Parent = page
-    local pd = Instance.new("UIPadding")
-    pd.PaddingTop = UDim.new(0, 4)
-    pd.PaddingRight = UDim.new(0, 6)
-    pd.PaddingBottom = UDim.new(0, 4)
-    pd.Parent = page
+    page.Size = UDim2.new(1, 0, 1, 0); page.BackgroundTransparency = 1; page.BorderSizePixel = 0
+    page.ScrollBarThickness = 3; page.ScrollBarImageColor3 = CLR_ACCENT
+    page.CanvasSize = UDim2.new(0, 0, 0, 0); page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    page.Visible = false; page.Parent = Content
+    local l = Instance.new("UIListLayout"); l.Padding = UDim.new(0, 5); l.SortOrder = Enum.SortOrder.LayoutOrder; l.Parent = page
+    local pd = Instance.new("UIPadding"); pd.PaddingTop = UDim.new(0, 4); pd.PaddingRight = UDim.new(0, 6); pd.PaddingBottom = UDim.new(0, 4); pd.Parent = page
     return {Button = btn, Page = page}
 end
 
--- Функция создания галочки
-local function addToggle(parent, text, default, callback)
-    local holder = Instance.new("Frame")
-    holder.Size = UDim2.new(1, 0, 0, 34)
-    holder.BackgroundColor3 = CLR_ELEM
-    holder.BorderSizePixel = 0
-    holder.Parent = parent
-    local hc = Instance.new("UICorner")
-    hc.CornerRadius = UDim.new(0,6)
-    hc.Parent = holder
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -60, 1, 0)
-    lbl.Position = UDim2.new(0, 10, 0, 0)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = text
-    lbl.TextColor3 = CLR_TEXT
-    lbl.TextSize = 12
-    lbl.Font = Enum.Font.Gotham
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Parent = holder
-    local toggle = Instance.new("TextButton")
-    toggle.Size = UDim2.new(0, 40, 0, 20)
-    toggle.Position = UDim2.new(1, -50, 0.5, -10)
-    toggle.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
-    toggle.BorderSizePixel = 0
-    toggle.Text = ""
-    toggle.AutoButtonColor = false
-    toggle.Parent = holder
-    local tc = Instance.new("UICorner")
-    tc.CornerRadius = UDim.new(1,0)
-    tc.Parent = toggle
-    local knob = Instance.new("Frame")
-    knob.Size = UDim2.new(0, 16, 0, 16)
-    knob.Position = UDim2.new(0, 2, 0.5, -8)
-    knob.BackgroundColor3 = CLR_TEXT
-    knob.BorderSizePixel = 0
-    knob.Parent = toggle
-    local kc = Instance.new("UICorner")
-    kc.CornerRadius = UDim.new(1,0)
-    kc.Parent = knob
-    local state = default or false
-    
-    local function refresh()
-        if state then
-            TweenService:Create(toggle, TweenInfo.new(0.15), { BackgroundColor3 = CLR_TOGGLE_ON }):Play()
-            TweenService:Create(knob, TweenInfo.new(0.15), {
-                Position = UDim2.new(1, -18, 0.5, -8),
-                BackgroundColor3 = CLR_BG,
-            }):Play()
-        else
-            TweenService:Create(toggle, TweenInfo.new(0.15), { BackgroundColor3 = Color3.fromRGB(50, 50, 50) }):Play()
-            TweenService:Create(knob, TweenInfo.new(0.15), {
-                Position = UDim2.new(0, 2, 0.5, -8),
-                BackgroundColor3 = CLR_TEXT,
-            }):Play()
-        end
-    end
-    refresh()
-    toggle.MouseButton1Click:Connect(function()
-        state = not state
-        refresh()
-        if callback then callback(state) end
-    end)
-end
-
--- Вкладки
-local Aura = makeTab("Aura")
-local Misc = makeTab("Info")
-local allTabs = {Aura, Misc}
+local Aura = makeTab("AURA")
+local Visual = makeTab("ESP")
+local Info = makeTab("INFO")
+local allTabs = {Aura, Visual, Info}
 
 local function selectTab(tab)
     for _, t in pairs(allTabs) do
         t.Page.Visible = false
-        TweenService:Create(t.Button, TweenInfo.new(0.15), {
-            BackgroundColor3 = CLR_ELEM,
-            TextColor3 = CLR_TEXT_DARK,
-        }):Play()
+        TweenService:Create(t.Button, TweenInfo.new(0.15), { BackgroundColor3 = CLR_ELEM, TextColor3 = CLR_TEXT_DARK }):Play()
     end
     tab.Page.Visible = true
-    TweenService:Create(tab.Button, TweenInfo.new(0.15), {
-        BackgroundColor3 = CLR_TOGGLE_ON,
-        TextColor3 = CLR_BG,
-    }):Play()
+    TweenService:Create(tab.Button, TweenInfo.new(0.15), { BackgroundColor3 = CLR_TOGGLE_ON, TextColor3 = CLR_BG }):Play()
 end
 
 Aura.Button.MouseButton1Click:Connect(function() selectTab(Aura) end)
-Misc.Button.MouseButton1Click:Connect(function() selectTab(Misc) end)
+Visual.Button.MouseButton1Click:Connect(function() selectTab(Visual) end)
+Info.Button.MouseButton1Click:Connect(function() selectTab(Info) end)
 selectTab(Aura)
 
--- === ВКЛАДКА AURA ===
-addToggle(Aura.Page, "Heart Per Kill", HeartPerKillEnabled, function(s) HeartPerKillEnabled = s end)
-addToggle(Aura.Page, "ESP Enabled", ESP.Enabled, function(s) 
-    ESP.Enabled = s 
-    if not s then
-        for _, o in pairs(ESPObjects) do o.Box.Visible = false end
+local function addToggle(parent, text, default, callback)
+    local holder = Instance.new("Frame")
+    holder.Size = UDim2.new(1, 0, 0, 34); holder.BackgroundColor3 = CLR_ELEM; holder.BorderSizePixel = 0; holder.Parent = parent
+    local hc = Instance.new("UICorner"); hc.CornerRadius = UDim.new(0,6); hc.Parent = holder
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -60, 1, 0); lbl.Position = UDim2.new(0, 10, 0, 0); lbl.BackgroundTransparency = 1
+    lbl.Text = text; lbl.TextColor3 = CLR_TEXT; lbl.TextSize = 12; lbl.Font = Enum.Font.Gotham
+    lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = holder
+    local toggle = Instance.new("TextButton")
+    toggle.Size = UDim2.new(0, 40, 0, 20); toggle.Position = UDim2.new(1, -50, 0.5, -10)
+    toggle.BackgroundColor3 = CLR_TOGGLE_OFF; toggle.BorderSizePixel = 0; toggle.Text = ""; toggle.AutoButtonColor = false; toggle.Parent = holder
+    local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(1,0); tc.Parent = toggle
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.new(0, 16, 0, 16); knob.Position = UDim2.new(0, 2, 0.5, -8)
+    knob.BackgroundColor3 = CLR_TEXT; knob.BorderSizePixel = 0; knob.Parent = toggle
+    local kc = Instance.new("UICorner"); kc.CornerRadius = UDim.new(1,0); kc.Parent = knob
+    local state = default or false
+    local function refresh()
+        if state then
+            TweenService:Create(toggle, TweenInfo.new(0.15), { BackgroundColor3 = CLR_TOGGLE_ON }):Play()
+            TweenService:Create(knob, TweenInfo.new(0.15), { Position = UDim2.new(1, -18, 0.5, -8), BackgroundColor3 = CLR_BG }):Play()
+        else
+            TweenService:Create(toggle, TweenInfo.new(0.15), { BackgroundColor3 = CLR_TOGGLE_OFF }):Play()
+            TweenService:Create(knob, TweenInfo.new(0.15), { Position = UDim2.new(0, 2, 0.5, -8), BackgroundColor3 = CLR_TEXT }):Play()
+        end
     end
-end)
-addToggle(Aura.Page, "ESP Box", ESP.Box, function(s) 
-    ESP.Box = s
-    if not s then
-        for _, o in pairs(ESPObjects) do o.Box.Visible = false end
-    end
-end)
-addToggle(Aura.Page, "ESP Visible Check", ESP.VisibleCheck, function(s) ESP.VisibleCheck = s end)
+    refresh()
+    toggle.MouseButton1Click:Connect(function()
+        state = not state; refresh(); if callback then callback(state) end
+    end)
+end
 
--- === ВКЛАДКА ИНФО ===
+local function addSlider(parent, text, max, min, default, callback)
+    local holder = Instance.new("Frame")
+    holder.Size = UDim2.new(1, 0, 0, 48); holder.BackgroundColor3 = CLR_ELEM; holder.BorderSizePixel = 0; holder.Parent = parent
+    local hc = Instance.new("UICorner"); hc.CornerRadius = UDim.new(0,6); hc.Parent = holder
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -60, 0, 20); lbl.Position = UDim2.new(0, 10, 0, 4); lbl.BackgroundTransparency = 1
+    lbl.Text = text; lbl.TextColor3 = CLR_TEXT; lbl.TextSize = 12; lbl.Font = Enum.Font.Gotham
+    lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = holder
+    local valLbl = Instance.new("TextLabel")
+    valLbl.Size = UDim2.new(0, 50, 0, 20); valLbl.Position = UDim2.new(1, -56, 0, 4); valLbl.BackgroundTransparency = 1
+    valLbl.Text = tostring(default); valLbl.TextColor3 = CLR_ACCENT; valLbl.TextSize = 12; valLbl.Font = Enum.Font.GothamBold
+    valLbl.TextXAlignment = Enum.TextXAlignment.Right; valLbl.Parent = holder
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.new(1, -20, 0, 6); bar.Position = UDim2.new(0, 10, 0, 30)
+    bar.BackgroundColor3 = CLR_TOGGLE_OFF; bar.BorderSizePixel = 0; bar.Parent = holder
+    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(1,0); bc.Parent = bar
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new((default - min) / (max - min), 0, 1, 0); fill.BackgroundColor3 = CLR_ACCENT; fill.BorderSizePixel = 0; fill.Parent = bar
+    local fc = Instance.new("UICorner"); fc.CornerRadius = UDim.new(1,0); fc.Parent = fill
+    local drag = false
+    local function upd(input)
+        local rel = math.clamp((input.Position.X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+        local cur = math.floor(min + (max - min) * rel + 0.5)
+        valLbl.Text = tostring(cur); fill.Size = UDim2.new(rel, 0, 1, 0); if callback then callback(cur) end
+    end
+    bar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then drag = true; upd(input) end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if drag and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then upd(input) end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then drag = false end
+    end)
+end
+
+local function addDropdown(parent, text, options, callback)
+    local holder = Instance.new("Frame")
+    holder.Size = UDim2.new(1, 0, 0, 34); holder.BackgroundColor3 = CLR_ELEM; holder.BorderSizePixel = 0; holder.ClipsDescendants = true; holder.Parent = parent
+    local hc = Instance.new("UICorner"); hc.CornerRadius = UDim.new(0,6); hc.Parent = holder
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 34); btn.BackgroundTransparency = 1; btn.Text = text .. ": " .. options[1]
+    btn.TextColor3 = CLR_TEXT; btn.TextSize = 12; btn.Font = Enum.Font.Gotham; btn.TextXAlignment = Enum.TextXAlignment.Left; btn.Parent = holder
+    local pad = Instance.new("UIPadding"); pad.PaddingLeft = UDim.new(0, 10); pad.Parent = btn
+    local open = false
+    btn.MouseButton1Click:Connect(function()
+        open = not open; holder.Size = open and UDim2.new(1, 0, 0, 34 + #options * 26) or UDim2.new(1, 0, 0, 34)
+    end)
+    for i, opt in ipairs(options) do
+        local ob = Instance.new("TextButton")
+        ob.Size = UDim2.new(1, -10, 0, 24); ob.Position = UDim2.new(0, 5, 0, 34 + (i - 1) * 26)
+        ob.BackgroundColor3 = CLR_TOP; ob.BorderSizePixel = 0; ob.Text = opt; ob.TextColor3 = CLR_TEXT_DARK; ob.TextSize = 11; ob.Font = Enum.Font.Gotham; ob.Parent = holder
+        local oc = Instance.new("UICorner"); oc.CornerRadius = UDim.new(0,6); oc.Parent = ob
+        ob.MouseButton1Click:Connect(function()
+            btn.Text = text .. ": " .. opt; open = false; holder.Size = UDim2.new(1, 0, 0, 34); if callback then callback(opt) end
+        end)
+    end
+end
+
+-- AURA (Trigger Bot)
+addToggle(Aura.Page, "Trigger Bot", false, function(s) Config.Aura.Enabled = s end)
+addToggle(Aura.Page, "Visible Check", false, function(s) Config.Aura.VisibleCheck = s end)
+addSlider(Aura.Page, "Trigger FOV", 200, 10, 50, function(v) Config.Aura.FOV = v end)
+addSlider(Aura.Page, "Trigger Delay (ms)", 500, 10, 100, function(v) Config.Aura.Delay = v / 1000 end)
+addDropdown(Aura.Page, "Target", {"Torso", "Head"}, function(v) Config.Aura.TargetPart = v end)
+
+-- ESP
+addToggle(Visual.Page, "ESP Enabled", false, function(s) Config.ESP.Enabled = s end)
+addToggle(Visual.Page, "ESP Box", false, function(s) Config.ESP.Box = s end)
+addToggle(Visual.Page, "ESP Visible Check", false, function(s) Config.ESP.VisibleCheck = s end)
+
+-- INFO (без ссылки)
 local InfoHolder = Instance.new("Frame")
-InfoHolder.Size = UDim2.new(1, 0, 0, 96)
-InfoHolder.BackgroundColor3 = CLR_ELEM
-InfoHolder.BorderSizePixel = 0
-InfoHolder.Parent = Misc.Page
-
-local ihc = Instance.new("UICorner")
-ihc.CornerRadius = UDim.new(0,6)
-ihc.Parent = InfoHolder
-
+InfoHolder.Size = UDim2.new(1, 0, 0, 96); InfoHolder.BackgroundColor3 = CLR_ELEM; InfoHolder.BorderSizePixel = 0; InfoHolder.Parent = Info.Page
+local ihc = Instance.new("UICorner"); ihc.CornerRadius = UDim.new(0,6); ihc.Parent = InfoHolder
 local InfoTitle = Instance.new("TextLabel")
-InfoTitle.Size = UDim2.new(1, -20, 0, 18)
-InfoTitle.Position = UDim2.new(0, 10, 0, 6)
-InfoTitle.BackgroundTransparency = 1
-InfoTitle.Text = "Info:"
-InfoTitle.TextColor3 = CLR_TEXT
-InfoTitle.TextSize = 12
-InfoTitle.Font = Enum.Font.Gotham
-InfoTitle.TextXAlignment = Enum.TextXAlignment.Left
-InfoTitle.Parent = InfoHolder
-
+InfoTitle.Size = UDim2.new(1, -20, 0, 18); InfoTitle.Position = UDim2.new(0, 10, 0, 6); InfoTitle.BackgroundTransparency = 1
+InfoTitle.Text = "Info:"; InfoTitle.TextColor3 = CLR_TEXT; InfoTitle.TextSize = 12; InfoTitle.Font = Enum.Font.Gotham; InfoTitle.TextXAlignment = Enum.TextXAlignment.Left; InfoTitle.Parent = InfoHolder
 local ResLbl = Instance.new("TextLabel")
-ResLbl.Size = UDim2.new(1, -20, 0, 20)
-ResLbl.Position = UDim2.new(0, 10, 0, 26)
-ResLbl.BackgroundTransparency = 1
-ResLbl.Text = "Resolution:"
-ResLbl.TextColor3 = CLR_TEXT_DARK
-ResLbl.TextSize = 12
-ResLbl.Font = Enum.Font.Gotham
-ResLbl.TextXAlignment = Enum.TextXAlignment.Left
-ResLbl.Parent = InfoHolder
-
+ResLbl.Size = UDim2.new(1, -20, 0, 20); ResLbl.Position = UDim2.new(0, 10, 0, 26); ResLbl.BackgroundTransparency = 1
+ResLbl.Text = "Resolution:"; ResLbl.TextColor3 = CLR_TEXT_DARK; ResLbl.TextSize = 12; ResLbl.Font = Enum.Font.Gotham; ResLbl.TextXAlignment = Enum.TextXAlignment.Left; ResLbl.Parent = InfoHolder
 local ResValue = Instance.new("TextLabel")
-ResValue.Size = UDim2.new(0, 100, 0, 20)
-ResValue.Position = UDim2.new(1, -110, 0, 26)
-ResValue.BackgroundTransparency = 1
-ResValue.Text = "0x0"
-ResValue.TextColor3 = CLR_ACCENT
-ResValue.TextSize = 12
-ResValue.Font = Enum.Font.GothamBold
-ResValue.TextXAlignment = Enum.TextXAlignment.Right
-ResValue.Parent = InfoHolder
-
+ResValue.Size = UDim2.new(0, 100, 0, 20); ResValue.Position = UDim2.new(1, -110, 0, 26); ResValue.BackgroundTransparency = 1
+ResValue.Text = "0x0"; ResValue.TextColor3 = CLR_ACCENT; ResValue.TextSize = 12; ResValue.Font = Enum.Font.GothamBold; ResValue.TextXAlignment = Enum.TextXAlignment.Right; ResValue.Parent = InfoHolder
 local FpsLbl = Instance.new("TextLabel")
-FpsLbl.Size = UDim2.new(1, -20, 0, 20)
-FpsLbl.Position = UDim2.new(0, 10, 0, 46)
-FpsLbl.BackgroundTransparency = 1
-FpsLbl.Text = "FPS:"
-FpsLbl.TextColor3 = CLR_TEXT_DARK
-FpsLbl.TextSize = 12
-FpsLbl.Font = Enum.Font.Gotham
-FpsLbl.TextXAlignment = Enum.TextXAlignment.Left
-FpsLbl.Parent = InfoHolder
-
+FpsLbl.Size = UDim2.new(1, -20, 0, 20); FpsLbl.Position = UDim2.new(0, 10, 0, 46); FpsLbl.BackgroundTransparency = 1
+FpsLbl.Text = "FPS:"; FpsLbl.TextColor3 = CLR_TEXT_DARK; FpsLbl.TextSize = 12; FpsLbl.Font = Enum.Font.Gotham; FpsLbl.TextXAlignment = Enum.TextXAlignment.Left; FpsLbl.Parent = InfoHolder
 local FpsValue = Instance.new("TextLabel")
-FpsValue.Size = UDim2.new(0, 100, 0, 20)
-FpsValue.Position = UDim2.new(1, -110, 0, 46)
-FpsValue.BackgroundTransparency = 1
-FpsValue.Text = "0"
-FpsValue.TextColor3 = CLR_ACCENT
-FpsValue.TextSize = 12
-FpsValue.Font = Enum.Font.GothamBold
-FpsValue.TextXAlignment = Enum.TextXAlignment.Right
-FpsValue.Parent = InfoHolder
-
+FpsValue.Size = UDim2.new(0, 100, 0, 20); FpsValue.Position = UDim2.new(1, -110, 0, 46); FpsValue.BackgroundTransparency = 1
+FpsValue.Text = "0"; FpsValue.TextColor3 = CLR_ACCENT; FpsValue.TextSize = 12; FpsValue.Font = Enum.Font.GothamBold; FpsValue.TextXAlignment = Enum.TextXAlignment.Right; FpsValue.Parent = InfoHolder
 local PingLbl = Instance.new("TextLabel")
-PingLbl.Size = UDim2.new(1, -20, 0, 20)
-PingLbl.Position = UDim2.new(0, 10, 0, 66)
-PingLbl.BackgroundTransparency = 1
-PingLbl.Text = "Ping:"
-PingLbl.TextColor3 = CLR_TEXT_DARK
-PingLbl.TextSize = 12
-PingLbl.Font = Enum.Font.Gotham
-PingLbl.TextXAlignment = Enum.TextXAlignment.Left
-PingLbl.Parent = InfoHolder
-
+PingLbl.Size = UDim2.new(1, -20, 0, 20); PingLbl.Position = UDim2.new(0, 10, 0, 66); PingLbl.BackgroundTransparency = 1
+PingLbl.Text = "Ping:"; PingLbl.TextColor3 = CLR_TEXT_DARK; PingLbl.TextSize = 12; PingLbl.Font = Enum.Font.Gotham; PingLbl.TextXAlignment = Enum.TextXAlignment.Left; PingLbl.Parent = InfoHolder
 local PingValue = Instance.new("TextLabel")
-PingValue.Size = UDim2.new(0, 100, 0, 20)
-PingValue.Position = UDim2.new(1, -110, 0, 66)
-PingValue.BackgroundTransparency = 1
-PingValue.Text = "0 ms"
-PingValue.TextColor3 = CLR_ACCENT
-PingValue.TextSize = 12
-PingValue.Font = Enum.Font.GothamBold
-PingValue.TextXAlignment = Enum.TextXAlignment.Right
-PingValue.Parent = InfoHolder
+PingValue.Size = UDim2.new(0, 100, 0, 20); PingValue.Position = UDim2.new(1, -110, 0, 66); PingValue.BackgroundTransparency = 1
+PingValue.Text = "0 ms"; PingValue.TextColor3 = CLR_ACCENT; PingValue.TextSize = 12; PingValue.Font = Enum.Font.GothamBold; PingValue.TextXAlignment = Enum.TextXAlignment.Right; PingValue.Parent = InfoHolder
 
--- FPS
 local fpsFrames = 0
 local fpsTime = os.clock()
 local fpsCurrent = 0
@@ -666,7 +576,6 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
--- Ping
 local function getPing()
     local ok, ping = pcall(function() return LocalPlayer:GetNetworkPing() end)
     if ok and ping and ping > 0 then return math.floor(ping * 1000) end
@@ -683,29 +592,17 @@ task.spawn(function()
         ResValue.Text = screenResText
         FpsValue.Text = tostring(fpsCurrent)
         local ping = getPing()
-        if ping > 0 then
-            PingValue.Text = tostring(ping) .. " ms"
-        else
-            PingValue.Text = "--"
-        end
+        if ping > 0 then PingValue.Text = tostring(ping) .. " ms" else PingValue.Text = "--" end
         task.wait(0.5)
     end
 end)
 
--- Рендер ESP каждый кадр
-RunService.RenderStepped:Connect(function()
-    updateESP()
-end)
-
--- Открытие/Закрытие
 local function setOpen(state)
     Open = state
     if state then
         Main.Visible = true
         Main.Size = UDim2.new(0, 0, 0, 0)
-        TweenService:Create(Main, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-            Size = UDim2.new(0, 260, 0, 360)
-        }):Play()
+        TweenService:Create(Main, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.new(0, 260, 0, 360) }):Play()
     else
         local t = TweenService:Create(Main, TweenInfo.new(0.15), { Size = UDim2.new(0, 0, 0, 0) })
         t:Play()
@@ -721,6 +618,9 @@ local function fullyClose()
     t.Completed:Connect(function()
         Main.Visible = false
         if ToggleBtn then ToggleBtn.Visible = false end
+        Config.ESP.Enabled = false
+        Config.Aura.Enabled = false
+        for _, obj in pairs(ESPObjects) do if obj.Box then obj.Box.Visible = false end end
     end)
 end
 
@@ -740,4 +640,14 @@ CloseBtn.MouseButton1Click:Connect(function() fullyClose() end)
 CloseBtn.MouseEnter:Connect(function() CloseBtn.TextColor3 = Color3.fromRGB(255,30,30) end)
 CloseBtn.MouseLeave:Connect(function() CloseBtn.TextColor3 = Color3.fromRGB(255,90,90) end)
 
-print("NEUTRON HEART PER KILL loaded!")
+for _, player in pairs(Players:GetPlayers()) do createESP(player) end
+Players.PlayerAdded:Connect(createESP)
+Players.PlayerRemoving:Connect(removeESP)
+
+RunService.RenderStepped:Connect(function()
+    if CompletelyClosed then return end
+    updateESP()
+    doTriggerBot()
+end)
+
+print("NEUTRON loaded!")
