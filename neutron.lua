@@ -28,6 +28,69 @@ Camera:GetPropertyChangedSignal("ViewportSize"):Connect(function() SCALE = getSc
 local Open = true
 local CompletelyClosed = false
 
+-- === НАСТРОЙКИ ЧИТА ===
+local HeartPerKillEnabled = false
+local HeartsPerKill = 1
+local MaxHealthCap = 99999
+
+-- Функция добавления сердца
+local function AddHeart()
+    if not HeartPerKillEnabled then return end
+    local char = LocalPlayer.Character
+    if char and char:FindFirstChildOfClass("Humanoid") then
+        local humanoid = char:FindFirstChildOfClass("Humanoid")
+        if humanoid.Health > 0 and humanoid.MaxHealth < MaxHealthCap then
+            humanoid.MaxHealth = humanoid.MaxHealth + HeartsPerKill
+            humanoid.Health = humanoid.Health + HeartsPerKill
+        end
+    end
+end
+
+-- Отслеживание убийств
+local function SetupCharacter(char)
+    local rootPart = char:WaitForChild("HumanoidRootPart")
+    
+    local function checkKill(victimChar)
+        local victimHum = victimChar:FindFirstChildOfClass("Humanoid")
+        local victimRoot = victimChar:FindFirstChild("HumanoidRootPart")
+        
+        if victimHum and victimRoot then
+            victimHum.Died:Connect(function()
+                if rootPart and (rootPart.Position - victimRoot.Position).Magnitude < 50 then
+                    task.wait(0.1)
+                    AddHeart()
+                end
+            end)
+        end
+    end
+
+    for _, otherPlr in pairs(Players:GetPlayers()) do
+        if otherPlr ~= LocalPlayer then
+            otherPlr.CharacterAdded:Connect(checkKill)
+            if otherPlr.Character then checkKill(otherPlr.Character) end
+        end
+    end
+    
+    Players.PlayerAdded:Connect(function(plr)
+        plr.CharacterAdded:Connect(checkKill)
+    end)
+    
+    for _, v in pairs(Workspace:GetChildren()) do
+        if v:FindFirstChild("Humanoid") and v:FindFirstChild("HumanoidRootPart") and v ~= char then
+            local botHum = v:FindFirstChild("Humanoid")
+            local botRoot = v:FindFirstChild("HumanoidRootPart")
+            botHum.Died:Connect(function()
+                if rootPart and (rootPart.Position - botRoot.Position).Magnitude < 50 then
+                    AddHeart()
+                end
+            end)
+        end
+    end
+end
+
+if LocalPlayer.Character then SetupCharacter(LocalPlayer.Character) end
+LocalPlayer.CharacterAdded:Connect(SetupCharacter)
+
 -- Цвета
 local CLR_BG = Color3.fromRGB(15, 15, 15)
 local CLR_TOP = Color3.fromRGB(25, 25, 25)
@@ -303,18 +366,76 @@ end
 
 Aura.Button.MouseButton1Click:Connect(function() selectTab(Aura) end)
 Misc.Button.MouseButton1Click:Connect(function() selectTab(Misc) end)
-selectTab(Aura) -- Открываем по умолчанию Aura
+selectTab(Aura)
 
--- === ВКЛАДКА AURA (пока пустая, сюда будем добавлять функции) ===
-local AuraTitle = Instance.new("TextLabel")
-AuraTitle.Size = UDim2.new(1, 0, 0, 20)
-AuraTitle.BackgroundTransparency = 1
-AuraTitle.Text = "Aura Settings"
-AuraTitle.TextColor3 = CLR_TEXT
-AuraTitle.TextSize = 14
-AuraTitle.Font = Enum.Font.GothamBold
-AuraTitle.TextXAlignment = Enum.TextXAlignment.Left
-AuraTitle.Parent = Aura.Page
+-- === ВКЛАДКА AURA (С ГАЛОЧКОЙ СЕРДЕЦ) ===
+local AuraHolder = Instance.new("Frame")
+AuraHolder.Size = UDim2.new(1, 0, 0, 34)
+AuraHolder.BackgroundColor3 = CLR_ELEM
+AuraHolder.BorderSizePixel = 0
+AuraHolder.Parent = Aura.Page
+
+local ahc = Instance.new("UICorner")
+ahc.CornerRadius = UDim.new(0,6)
+ahc.Parent = AuraHolder
+
+local AuraLbl = Instance.new("TextLabel")
+AuraLbl.Size = UDim2.new(1, -60, 1, 0)
+AuraLbl.Position = UDim2.new(0, 10, 0, 0)
+AuraLbl.BackgroundTransparency = 1
+AuraLbl.Text = "Heart Per Kill"
+AuraLbl.TextColor3 = CLR_TEXT
+AuraLbl.TextSize = 12
+AuraLbl.Font = Enum.Font.Gotham
+AuraLbl.TextXAlignment = Enum.TextXAlignment.Left
+AuraLbl.Parent = AuraHolder
+
+local HeartToggle = Instance.new("TextButton")
+HeartToggle.Size = UDim2.new(0, 40, 0, 20)
+HeartToggle.Position = UDim2.new(1, -50, 0.5, -10)
+HeartToggle.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+HeartToggle.BorderSizePixel = 0
+HeartToggle.Text = ""
+HeartToggle.AutoButtonColor = false
+HeartToggle.Parent = AuraHolder
+
+local htc = Instance.new("UICorner")
+htc.CornerRadius = UDim.new(1,0)
+htc.Parent = HeartToggle
+
+local HeartKnob = Instance.new("Frame")
+HeartKnob.Size = UDim2.new(0, 16, 0, 16)
+HeartKnob.Position = UDim2.new(0, 2, 0.5, -8)
+HeartKnob.BackgroundColor3 = CLR_TEXT
+HeartKnob.BorderSizePixel = 0
+HeartKnob.Parent = HeartToggle
+
+local hkc = Instance.new("UICorner")
+hkc.CornerRadius = UDim.new(1,0)
+hkc.Parent = HeartKnob
+
+local function refreshHeartToggle()
+    if HeartPerKillEnabled then
+        TweenService:Create(HeartToggle, TweenInfo.new(0.15), { BackgroundColor3 = CLR_TOGGLE_ON }):Play()
+        TweenService:Create(HeartKnob, TweenInfo.new(0.15), {
+            Position = UDim2.new(1, -18, 0.5, -8),
+            BackgroundColor3 = CLR_BG,
+        }):Play()
+    else
+        TweenService:Create(HeartToggle, TweenInfo.new(0.15), { BackgroundColor3 = Color3.fromRGB(50, 50, 50) }):Play()
+        TweenService:Create(HeartKnob, TweenInfo.new(0.15), {
+            Position = UDim2.new(0, 2, 0.5, -8),
+            BackgroundColor3 = CLR_TEXT,
+        }):Play()
+    end
+end
+
+refreshHeartToggle()
+
+HeartToggle.MouseButton1Click:Connect(function()
+    HeartPerKillEnabled = not HeartPerKillEnabled
+    refreshHeartToggle()
+end)
 
 -- === ВКЛАДКА ИНФО ===
 local InfoHolder = Instance.new("Frame")
