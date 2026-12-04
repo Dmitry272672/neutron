@@ -33,6 +33,14 @@ local HeartPerKillEnabled = false
 local HeartsPerKill = 1
 local MaxHealthCap = 99999
 
+-- ESP
+local ESP = {
+    Enabled = false,
+    Box = false,
+    VisibleCheck = false
+}
+local ESPObjects = {}
+
 -- Функция добавления сердца
 local function AddHeart()
     if not HeartPerKillEnabled then return end
@@ -90,6 +98,112 @@ end
 
 if LocalPlayer.Character then SetupCharacter(LocalPlayer.Character) end
 LocalPlayer.CharacterAdded:Connect(SetupCharacter)
+
+
+-- === ФУНКЦИИ ESP ===
+local function createESP(player)
+    if player == LocalPlayer then return end
+    if ESPObjects[player] then return end
+    local box = Drawing.new("Square")
+    box.Thickness = 1
+    box.Filled = false
+    box.Visible = false
+    ESPObjects[player] = {Box = box}
+end
+
+local function removeESP(player)
+    local o = ESPObjects[player]
+    if o and o.Box then
+        pcall(function() o.Box:Remove() end)
+    end
+    ESPObjects[player] = nil
+end
+
+local function isVisible(targetChar)
+    if not targetChar or not LocalPlayer.Character then return false end
+    local myHead = LocalPlayer.Character:FindFirstChild("Head")
+    if not myHead then return false end
+    
+    local parts = {"Head", "UpperTorso", "Torso", "LowerTorso", "HumanoidRootPart"}
+    local ignore = {LocalPlayer.Character, targetChar, Camera}
+    local params = RaycastParams.new()
+    params.FilterDescendantsInstances = ignore
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    
+    for _, name in ipairs(parts) do
+        local p = targetChar:FindFirstChild(name)
+        if p then
+            local res = Workspace:Raycast(myHead.Position, p.Position - myHead.Position, params)
+            if not res then return true end
+        end
+    end
+    return false
+end
+
+local function getBodyFrame(char)
+    local head = char:FindFirstChild("Head")
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not head or not root then return nil end
+    
+    local hp, hon = Camera:WorldToViewportPoint(head.Position)
+    if not hon then return nil end
+    
+    local lowY = nil
+    for _, n in ipairs({"LeftFoot", "RightFoot", "LeftLowerLeg", "RightLowerLeg", "HumanoidRootPart"}) do
+        local p = char:FindFirstChild(n)
+        if p then
+            local sp, on = Camera:WorldToViewportPoint(p.Position)
+            if on and (not lowY or sp.Y > lowY) then lowY = sp.Y end
+        end
+    end
+    
+    if not lowY then
+        local sp, on = Camera:WorldToViewportPoint(root.Position)
+        if on then lowY = sp.Y else return nil end
+    end
+    
+    local height = math.abs(lowY - hp.Y)
+    if height < 4 then height = 6 end
+    local width = height * 0.55
+    return {top = Vector2.new(hp.X - width/2, hp.Y), bottom = Vector2.new(hp.X + width/2, hp.Y + height)}
+end
+
+local function updateESP()
+    for p, o in pairs(ESPObjects) do
+        if not ESP.Enabled or not ESP.Box then
+            o.Box.Visible = false
+            continue
+        end
+        local c = p.Character
+        if not c then o.Box.Visible = false; continue end
+        local hum = c:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then o.Box.Visible = false; continue end
+        
+        local f = getBodyFrame(c)
+        if f then
+            o.Box.Size = Vector2.new(f.bottom.X - f.top.X, f.bottom.Y - f.top.Y)
+            o.Box.Position = f.top
+            
+            if ESP.VisibleCheck then
+                if isVisible(c) then
+                    o.Box.Color = Color3.fromRGB(0, 255, 0) -- Зеленый (видно)
+                else
+                    o.Box.Color = Color3.fromRGB(255, 0, 0) -- Красный (за стеной)
+                end
+            else
+                o.Box.Color = Color3.fromRGB(255, 255, 255) -- Белый
+            end
+            o.Box.Visible = true
+        else
+            o.Box.Visible = false
+        end
+    end
+end
+
+for _, plr in pairs(Players:GetPlayers()) do createESP(plr) end
+Players.PlayerAdded:Connect(createESP)
+Players.PlayerRemoving:Connect(removeESP)
+
 
 -- Цвета
 local CLR_BG = Color3.fromRGB(15, 15, 15)
@@ -344,9 +458,74 @@ local function makeTab(name)
     return {Button = btn, Page = page}
 end
 
+-- Функция создания галочки
+local function addToggle(parent, text, default, callback)
+    local holder = Instance.new("Frame")
+    holder.Size = UDim2.new(1, 0, 0, 34)
+    holder.BackgroundColor3 = CLR_ELEM
+    holder.BorderSizePixel = 0
+    holder.Parent = parent
+    local hc = Instance.new("UICorner")
+    hc.CornerRadius = UDim.new(0,6)
+    hc.Parent = holder
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -60, 1, 0)
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextColor3 = CLR_TEXT
+    lbl.TextSize = 12
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = holder
+    local toggle = Instance.new("TextButton")
+    toggle.Size = UDim2.new(0, 40, 0, 20)
+    toggle.Position = UDim2.new(1, -50, 0.5, -10)
+    toggle.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+    toggle.BorderSizePixel = 0
+    toggle.Text = ""
+    toggle.AutoButtonColor = false
+    toggle.Parent = holder
+    local tc = Instance.new("UICorner")
+    tc.CornerRadius = UDim.new(1,0)
+    tc.Parent = toggle
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.new(0, 16, 0, 16)
+    knob.Position = UDim2.new(0, 2, 0.5, -8)
+    knob.BackgroundColor3 = CLR_TEXT
+    knob.BorderSizePixel = 0
+    knob.Parent = toggle
+    local kc = Instance.new("UICorner")
+    kc.CornerRadius = UDim.new(1,0)
+    kc.Parent = knob
+    local state = default or false
+    
+    local function refresh()
+        if state then
+            TweenService:Create(toggle, TweenInfo.new(0.15), { BackgroundColor3 = CLR_TOGGLE_ON }):Play()
+            TweenService:Create(knob, TweenInfo.new(0.15), {
+                Position = UDim2.new(1, -18, 0.5, -8),
+                BackgroundColor3 = CLR_BG,
+            }):Play()
+        else
+            TweenService:Create(toggle, TweenInfo.new(0.15), { BackgroundColor3 = Color3.fromRGB(50, 50, 50) }):Play()
+            TweenService:Create(knob, TweenInfo.new(0.15), {
+                Position = UDim2.new(0, 2, 0.5, -8),
+                BackgroundColor3 = CLR_TEXT,
+            }):Play()
+        end
+    end
+    refresh()
+    toggle.MouseButton1Click:Connect(function()
+        state = not state
+        refresh()
+        if callback then callback(state) end
+    end)
+end
+
 -- Вкладки
-local Aura = makeTab("AURA")
-local Misc = makeTab("INFO")
+local Aura = makeTab("Aura")
+local Misc = makeTab("Info")
 local allTabs = {Aura, Misc}
 
 local function selectTab(tab)
@@ -368,74 +547,21 @@ Aura.Button.MouseButton1Click:Connect(function() selectTab(Aura) end)
 Misc.Button.MouseButton1Click:Connect(function() selectTab(Misc) end)
 selectTab(Aura)
 
--- === ВКЛАДКА AURA (С ГАЛОЧКОЙ СЕРДЕЦ) ===
-local AuraHolder = Instance.new("Frame")
-AuraHolder.Size = UDim2.new(1, 0, 0, 34)
-AuraHolder.BackgroundColor3 = CLR_ELEM
-AuraHolder.BorderSizePixel = 0
-AuraHolder.Parent = Aura.Page
-
-local ahc = Instance.new("UICorner")
-ahc.CornerRadius = UDim.new(0,6)
-ahc.Parent = AuraHolder
-
-local AuraLbl = Instance.new("TextLabel")
-AuraLbl.Size = UDim2.new(1, -60, 1, 0)
-AuraLbl.Position = UDim2.new(0, 10, 0, 0)
-AuraLbl.BackgroundTransparency = 1
-AuraLbl.Text = "Heart Per Kill"
-AuraLbl.TextColor3 = CLR_TEXT
-AuraLbl.TextSize = 12
-AuraLbl.Font = Enum.Font.Gotham
-AuraLbl.TextXAlignment = Enum.TextXAlignment.Left
-AuraLbl.Parent = AuraHolder
-
-local HeartToggle = Instance.new("TextButton")
-HeartToggle.Size = UDim2.new(0, 40, 0, 20)
-HeartToggle.Position = UDim2.new(1, -50, 0.5, -10)
-HeartToggle.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
-HeartToggle.BorderSizePixel = 0
-HeartToggle.Text = ""
-HeartToggle.AutoButtonColor = false
-HeartToggle.Parent = AuraHolder
-
-local htc = Instance.new("UICorner")
-htc.CornerRadius = UDim.new(1,0)
-htc.Parent = HeartToggle
-
-local HeartKnob = Instance.new("Frame")
-HeartKnob.Size = UDim2.new(0, 16, 0, 16)
-HeartKnob.Position = UDim2.new(0, 2, 0.5, -8)
-HeartKnob.BackgroundColor3 = CLR_TEXT
-HeartKnob.BorderSizePixel = 0
-HeartKnob.Parent = HeartToggle
-
-local hkc = Instance.new("UICorner")
-hkc.CornerRadius = UDim.new(1,0)
-hkc.Parent = HeartKnob
-
-local function refreshHeartToggle()
-    if HeartPerKillEnabled then
-        TweenService:Create(HeartToggle, TweenInfo.new(0.15), { BackgroundColor3 = CLR_TOGGLE_ON }):Play()
-        TweenService:Create(HeartKnob, TweenInfo.new(0.15), {
-            Position = UDim2.new(1, -18, 0.5, -8),
-            BackgroundColor3 = CLR_BG,
-        }):Play()
-    else
-        TweenService:Create(HeartToggle, TweenInfo.new(0.15), { BackgroundColor3 = Color3.fromRGB(50, 50, 50) }):Play()
-        TweenService:Create(HeartKnob, TweenInfo.new(0.15), {
-            Position = UDim2.new(0, 2, 0.5, -8),
-            BackgroundColor3 = CLR_TEXT,
-        }):Play()
+-- === ВКЛАДКА AURA ===
+addToggle(Aura.Page, "Heart Per Kill", HeartPerKillEnabled, function(s) HeartPerKillEnabled = s end)
+addToggle(Aura.Page, "ESP Enabled", ESP.Enabled, function(s) 
+    ESP.Enabled = s 
+    if not s then
+        for _, o in pairs(ESPObjects) do o.Box.Visible = false end
     end
-end
-
-refreshHeartToggle()
-
-HeartToggle.MouseButton1Click:Connect(function()
-    HeartPerKillEnabled = not HeartPerKillEnabled
-    refreshHeartToggle()
 end)
+addToggle(Aura.Page, "ESP Box", ESP.Box, function(s) 
+    ESP.Box = s
+    if not s then
+        for _, o in pairs(ESPObjects) do o.Box.Visible = false end
+    end
+end)
+addToggle(Aura.Page, "ESP Visible Check", ESP.VisibleCheck, function(s) ESP.VisibleCheck = s end)
 
 -- === ВКЛАДКА ИНФО ===
 local InfoHolder = Instance.new("Frame")
@@ -564,6 +690,11 @@ task.spawn(function()
         end
         task.wait(0.5)
     end
+end)
+
+-- Рендер ESP каждый кадр
+RunService.RenderStepped:Connect(function()
+    updateESP()
 end)
 
 -- Открытие/Закрытие
