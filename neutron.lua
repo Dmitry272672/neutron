@@ -186,12 +186,12 @@ local function updateESP()
             
             if ESP.VisibleCheck then
                 if isVisible(c) then
-                    o.Box.Color = Color3.fromRGB(0, 255, 0) -- Зеленый (видно)
+                    o.Box.Color = Color3.fromRGB(0, 255, 0)
                 else
-                    o.Box.Color = Color3.fromRGB(255, 0, 0) -- Красный (за стеной)
+                    o.Box.Color = Color3.fromRGB(255, 0, 0)
                 end
             else
-                o.Box.Color = Color3.fromRGB(255, 255, 255) -- Белый
+                o.Box.Color = Color3.fromRGB(255, 255, 255)
             end
             o.Box.Visible = true
         else
