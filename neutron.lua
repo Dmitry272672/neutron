@@ -116,9 +116,9 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -160, 1, 0)
 Title.Position = UDim2.new(0, 42, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "NEUTRON"
+Title.Text = "NEUTRON HEART PER KILL"
 Title.TextColor3 = CLR_ACCENT
-Title.TextSize = 15
+Title.TextSize = 12
 Title.Font = Enum.Font.GothamBold
 Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.Parent = TopBar
@@ -281,9 +281,10 @@ local function makeTab(name)
     return {Button = btn, Page = page}
 end
 
--- Оставляем только вкладку Info
+-- Вкладки
+local Aura = makeTab("AURA")
 local Misc = makeTab("INFO")
-local allTabs = {Misc}
+local allTabs = {Aura, Misc}
 
 local function selectTab(tab)
     for _, t in pairs(allTabs) do
@@ -300,10 +301,22 @@ local function selectTab(tab)
     }):Play()
 end
 
+Aura.Button.MouseButton1Click:Connect(function() selectTab(Aura) end)
 Misc.Button.MouseButton1Click:Connect(function() selectTab(Misc) end)
-selectTab(Misc)
+selectTab(Aura) -- Открываем по умолчанию Aura
 
--- === БЛОК ИНФО ===
+-- === ВКЛАДКА AURA (пока пустая, сюда будем добавлять функции) ===
+local AuraTitle = Instance.new("TextLabel")
+AuraTitle.Size = UDim2.new(1, 0, 0, 20)
+AuraTitle.BackgroundTransparency = 1
+AuraTitle.Text = "Aura Settings"
+AuraTitle.TextColor3 = CLR_TEXT
+AuraTitle.TextSize = 14
+AuraTitle.Font = Enum.Font.GothamBold
+AuraTitle.TextXAlignment = Enum.TextXAlignment.Left
+AuraTitle.Parent = Aura.Page
+
+-- === ВКЛАДКА ИНФО ===
 local InfoHolder = Instance.new("Frame")
 InfoHolder.Size = UDim2.new(1, 0, 0, 96)
 InfoHolder.BackgroundColor3 = CLR_ELEM
@@ -475,4 +488,4 @@ CloseBtn.MouseButton1Click:Connect(function() fullyClose() end)
 CloseBtn.MouseEnter:Connect(function() CloseBtn.TextColor3 = Color3.fromRGB(255,30,30) end)
 CloseBtn.MouseLeave:Connect(function() CloseBtn.TextColor3 = Color3.fromRGB(255,90,90) end)
 
-print("NEUTRON Info Menu loaded!")
+print("NEUTRON HEART PER KILL loaded!")
